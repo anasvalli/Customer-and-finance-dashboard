@@ -1,96 +1,76 @@
 import { useState } from 'react'
-import { FileText } from 'lucide-react'
+import { ArrowLeftRight, BookOpen, ChevronLeft, ChevronRight, FileText, HandCoins, Home, PieChart, Plus, Scissors, ShoppingBag, Truck, Users, Wallet } from 'lucide-react'
 import { type Employee, type Supplier, addDays, nice, rs, sum, today, weekStart } from '../model'
 import * as d from '../db'
-import { type Field, Amount, Empty, F, Form, Head, List, Pills, Row, Stat, attempt, go } from '../ui'
+import { type Field, Actions, Amount, Avatar, Empty, F, Form, Head, Hero, List, Row, Seg, Stat, Tile, attempt, catIcon, go } from '../ui'
+import { MoneyOut, StaffAdvance } from '../forms'
 import { downloadPdf } from '../reports'
 import { Entries } from './Customers'
 
-const TABS: Record<string, () => React.ReactNode> = { Cashbook, Spending, Staff, Suppliers, 'Taken Home': TakenHome, 'Cash Check': CashCheck }
-
+const PAGES: Record<string, [() => React.ReactNode, string, typeof Home, () => string]> = {
+  Cashbook: [Cashbook, 'All money in and out, day by day', BookOpen, () => rs(sum(d.moneyAccounts(), a => d.balance(a.id))) + ' in total'],
+  Spending: [Spending, 'Where the money goes each week', PieChart, () => { const w = weekStart(today()); return rs(sum(d.spending(w, addDays(w, 6)), x => x.v)) + ' this week' }],
+  Staff: [Staff, 'Salaries, advances and karigars', Users, () => rs(d.balance('adv')) + ' advances given'],
+  Suppliers: [Suppliers, 'What you bought and still owe', Truck, () => rs(sum(d.db.suppliers, s => d.supplierDue(s.id))) + ' to pay'],
+  'Taken Home': [TakenHome, 'Money the owner took home', Home, () => rs(d.balance('draw', e => e.date.startsWith(today().slice(0, 7)))) + ' this month'],
+  'Cash Check': [CashCheck, 'Count the drawer at closing time', Wallet, () => ''],
+}
 export default function Accounts({ path }: { path: string[] }) {
-  const [, raw, id] = path, tab = decodeURIComponent(raw || 'Cashbook')
-  const [form, setForm] = useState('')
-  if (tab === 'Staff' && id) return <StaffPage id={id} />
-  if (tab === 'Suppliers' && id) return <SupplierPage id={id} />
-  const Tab = TABS[tab] || Cashbook
-  return (
+  const [, raw, id] = path, page = PAGES[decodeURIComponent(raw || '')]
+  if (raw === 'Staff' && id) return <StaffPage id={id} />
+  if (raw === 'Suppliers' && id) return <SupplierPage id={id} />
+  if (!page) return (
     <>
-      <Head title="Accounts"><button className="btn" onClick={() => setForm('in')}>Money In</button><button className="btn2" onClick={() => setForm('out')}>Money Out</button></Head>
-      <Pills items={Object.keys(TABS)} value={tab} onPick={t => go('accounts/' + t)} />
-      <Tab />
-      {form === 'in' && <MoneyIn onClose={() => setForm('')} />}
-      {form === 'out' && <MoneyOut onClose={() => setForm('')} />}
+      <Head title="Accounts" hint="What do you want to see?" />
+      <div className="grid gap-3 md:grid-cols-2">{Object.entries(PAGES).map(([name, [, sub, icon, value]]) => <Tile key={name} icon={icon} name={name} sub={sub} value={value()} onClick={() => go('accounts/' + name)} />)}</div>
     </>
   )
+  const [Page, hint] = page
+  return <><Head title={decodeURIComponent(raw)} hint={hint} back="accounts" /><Page /></>
 }
-
-export function MoneyIn({ onClose }: { onClose: () => void }) {
-  return <Form title="Money In" onClose={onClose} fields={[
-    { name: 'cat', label: 'What is it?', type: 'select', options: [{ id: 'other', name: 'Other income (alteration, etc.)' }, { id: 'capital', name: 'Owner put money in' }] },
-    F.amount(), F.money('Goes into'), F.date(), F.note(),
-  ]} save={v => d.addIncome(v.cat, v.money, v.amount, { date: v.date, note: v.note })} />
-}
-export function MoneyOut({ onClose, cat, amount }: { onClose: () => void; cat?: string; amount?: number }) {
-  return <Form title="Money Out" onClose={onClose} fields={[
-    { name: 'cat', label: 'What is it for?', type: 'select', value: cat, options: [...d.expenseCats().filter(a => a.id !== 'wages'), { id: 'draw', name: 'Taken home by owner' }] },
-    F.amount(amount), F.money('Paid from'), F.date(), F.note(),
-  ]} save={v => {
-    const x = { date: v.date, note: v.note }
-    if (v.cat === 'draw') d.addWithdrawal(v.money, v.amount, x); else d.addExpense(v.cat, v.money, v.amount, x)
-  }} />
-}
+const Stepper = ({ label, prev, next, children }: { label: string; prev: () => void; next?: () => void; children?: React.ReactNode }) => (
+  <div className="mb-4 flex items-center gap-2"><button aria-label={label + ' before'} className="round" onClick={prev}><ChevronLeft size={20} /></button><div className="flex-1 text-center font-semibold">{children}</div><button aria-label={'Next ' + label} className="round disabled:opacity-30" disabled={!next} onClick={next}><ChevronRight size={20} /></button></div>
+)
 
 function Cashbook() {
-  const [date, setDate] = useState(today()), [form, setForm] = useState(false)
-  const es = d.live().filter(e => e.date === date)
+  const [date, setDate] = useState(today()), [form, setForm] = useState(false), [tab, setTab] = useState('By day')
+  const es = d.live().filter(e => e.date === date), hasMoney = (e: typeof es[number]) => e.lines.some(l => d.isMoney(l.acc))
   return (
     <>
-      <div className="mb-4 flex flex-wrap gap-2">
-        <button className="btn2" onClick={() => setDate(addDays(date, -1))}>‹ Day before</button>
-        <input aria-label="Date" type="date" className="input !w-auto" value={date} onChange={e => e.target.value && setDate(e.target.value)} />
-        <button className="btn2" disabled={date >= today()} onClick={() => setDate(addDays(date, 1))}>Next day ›</button>
-        <button className="btn2 md:ml-auto" onClick={() => setForm(true)}>Move money</button>
-      </div>
-      <div className="mb-4 grid gap-3 md:grid-cols-2">
-        {d.moneyAccounts().map(a => {
-          const open = d.balance(a.id, e => e.date < date), f = es.map(e => d.flow(e, a.id))
-          const i = sum(f, x => Math.max(x, 0)), o = sum(f, x => Math.max(-x, 0))
-          return <div key={a.id} className="card">
-            <div className="mb-2 font-bold">{a.name}</div>
-            <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
-              {[['Opening', open, ''], ['In', i, 'text-green-700'], ['Out', o, 'text-red-600'], ['Closing', open + i - o, 'text-brand']].map(([n, v, c]) => <div key={n}><div className="text-xs text-slate-500">{n}</div><div className={`font-bold ${c}`}>{rs(v as number)}</div></div>)}
+      <Seg items={['By day', 'All entries']} value={tab} onPick={setTab} />
+      {tab === 'All entries' ? <Entries search filter={hasMoney} /> : <>
+        <Stepper label="Day" prev={() => setDate(addDays(date, -1))} next={date < today() ? () => setDate(addDays(date, 1)) : undefined}><input aria-label="Date" type="date" className="input w-auto! bg-white! text-center shadow-soft" value={date} onChange={e => e.target.value && setDate(e.target.value)} /></Stepper>
+        <div className="mb-5 grid gap-3 sm:grid-cols-2">
+          {d.moneyAccounts().map(a => {
+            const open = d.balance(a.id, e => e.date < date), f = es.map(e => d.flow(e, a.id)), i = sum(f, x => Math.max(x, 0)), o = sum(f, x => Math.max(-x, 0))
+            return <div key={a.id} className="card">
+              <div className="flex items-baseline justify-between"><span className="font-semibold text-slate-500">{a.name}</span><b className="num text-xl">{rs(open + i - o)}</b></div>
+              <div className="num mt-3 grid grid-cols-3 gap-2 text-sm">{[['Opening', rs(open), ''], ['In', rs(i), i ? 'text-emerald-600' : 'text-slate-400'], ['Out', rs(o), o ? 'text-red-600' : 'text-slate-400']].map(([n, v, c]) => <div key={n}><div className="text-xs text-slate-400">{n}</div><div className={`font-semibold ${c}`}>{v}</div></div>)}</div>
             </div>
-          </div>
-        })}
-      </div>
-      <h2 className="mb-2 font-bold">{nice(date)}</h2>
-      <div className="card mb-6"><Entries filter={e => e.date === date && e.lines.some(l => d.isMoney(l.acc))} /></div>
-      <h2 className="mb-2 font-bold">All money entries</h2>
-      <Entries search filter={e => e.lines.some(l => d.isMoney(l.acc))} />
-      {form && <Form title="Move money between accounts" onClose={() => setForm(false)} fields={[{ ...F.money('From'), name: 'from' }, { ...F.money('To'), name: 'to', value: 'bank' }, F.amount(), F.date(), F.note()]} save={v => d.addTransfer(v.from, v.to, v.amount, { date: v.date, note: v.note })} />}
+          })}
+        </div>
+        <div className="card mb-4 py-2!"><Entries filter={e => e.date === date && hasMoney(e)} /></div>
+        <button className="btn2 w-full" onClick={() => setForm(true)}><ArrowLeftRight size={18} /> Move money between accounts</button>
+      </>}
+      {form && <Form title="Move money" onClose={() => setForm(false)} fields={[F.amount(), F.money('From', 'from'), F.money('To', 'to', 'bank'), F.date(), F.note()]} save={v => d.addTransfer(v.from, v.to, v.amount, { date: v.date, note: v.note })} />}
     </>
   )
 }
 
 function Spending() {
-  const [week, setWeek] = useState(weekStart(today())), [out, setOut] = useState(''), [cat, setCat] = useState(false)
+  const [week, setWeek] = useState(weekStart(today())), [out, setOut] = useState(''), [cat, setCat] = useState(false), [tab, setTab] = useState('By week')
   const end = addDays(week, 6), rows = d.spending(week, end)
   const last = (id: string) => { const e = d.live().filter(x => x.kind === 'expense' && x.lines[0].acc === id).pop(); return e && d.size(e) }
   return (
     <>
-      <div className="mb-4 flex flex-wrap gap-2">
-        {[['x-staff', 'Lunch'], ['x-chai', 'Chai'], ['x-transport', 'Transport'], ['x-misc', 'Misc']].map(([id, n]) => <button key={id} className="btn" onClick={() => setOut(id)}>+ {n}</button>)}
-        <button className="btn2" onClick={() => setCat(true)}>New category</button>
-      </div>
-      <div className="card mb-6">
-        <div className="mb-3 flex items-center gap-2"><button aria-label="Week before" className="btn2 !py-2" onClick={() => setWeek(addDays(week, -7))}>‹</button><b className="flex-1 text-center">{nice(week)} to {nice(end)}</b><button aria-label="Next week" className="btn2 !py-2" disabled={end >= today()} onClick={() => setWeek(addDays(week, 7))}>›</button></div>
-        <div className="mb-3 text-center text-3xl font-bold">{rs(sum(rows, x => x.v))}</div>
-        {rows.map(x => <div key={x.id} className="mb-3"><div className="flex justify-between text-sm"><span>{x.name}</span><b>{rs(x.v)}</b></div><div className="mt-1 h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-brand" style={{ width: x.v / rows[0].v * 100 + '%' }} /></div></div>)}
+      <Actions items={[['x-staff', 'Lunch'], ['x-chai', 'Chai'], ['x-transport', 'Transport'], ['x-misc', 'Other']].map(([id, name]) => ({ name, icon: catIcon(id), on: () => setOut(id) }))} />
+      <Seg items={['By week', 'All expenses']} value={tab} onPick={setTab} />
+      {tab === 'All expenses' ? <Entries search filter={e => e.kind === 'expense'} /> : <div className="card">
+        <Stepper label="Week" prev={() => setWeek(addDays(week, -7))} next={end < today() ? () => setWeek(addDays(week, 7)) : undefined}><span className="text-sm text-slate-500">{nice(week).replace(/ \d{4}$/, '')} to {nice(end)}</span><div className="num text-3xl font-bold">{rs(sum(rows, x => x.v))}</div></Stepper>
+        {rows.map(x => { const Icon = catIcon(x.id); return <div key={x.id} className="flex items-center gap-3 py-2"><span className="icon"><Icon size={20} /></span><div className="flex-1"><div className="num flex justify-between text-sm"><span className="font-medium">{x.name}</span><b>{rs(x.v)}</b></div><div className="mt-2 h-1.5 rounded-full bg-slate-100"><div className="h-1.5 rounded-full bg-brand" style={{ width: x.v / rows[0].v * 100 + '%' }} /></div></div></div> })}
         {!rows.length && <Empty text="Nothing spent this week" />}
-      </div>
-      <h2 className="mb-2 font-bold">All expenses</h2>
-      <Entries search filter={e => e.kind === 'expense'} />
+      </div>}
+      <button className="mt-3 flex w-full items-center justify-center gap-2 py-3 text-sm font-semibold text-slate-500 hover:text-brand" onClick={() => setCat(true)}><Plus size={16} /> New category</button>
       {out && <MoneyOut cat={out} amount={last(out)} onClose={() => setOut('')} />}
       {cat && <Form title="New category" onClose={() => setCat(false)} fields={[{ name: 'name', label: 'Category name' }]} save={v => {
         if (d.db.accounts.some(a => a.name.toLowerCase() === v.name.toLowerCase())) throw Error('This category is already there')
@@ -102,32 +82,30 @@ function Spending() {
 
 const staffFields = (s?: Employee): Field[] => [
   { name: 'name', label: 'Name', value: s?.name }, { name: 'phone', label: 'Phone', type: 'tel', optional: true, value: s?.phone }, { name: 'role', label: 'Work', optional: true, value: s?.role },
-  { name: 'type', label: 'Paid', type: 'select', options: [{ id: 'monthly', name: 'Monthly salary' }, { id: 'piece', name: 'Per piece' }], value: s?.type }, { name: 'rate', label: 'Monthly salary or rate per piece (Rs)', type: 'amount', value: s?.rate },
+  { name: 'type', label: 'How is this person paid?', type: 'chips', options: [{ id: 'monthly', name: 'Monthly salary' }, { id: 'piece', name: 'Per piece' }], value: s?.type }, { name: 'rate', label: 'Monthly salary, or rate for one piece', type: 'amount', value: s?.rate },
 ]
 function Staff() {
-  const [form, setForm] = useState(false)
+  const [form, setForm] = useState(false), [tab, setTab] = useState('People')
   return (
     <>
-      <div className="mb-4 grid grid-cols-2 gap-3"><Stat label="Advances given" value={rs(d.balance('adv'))} /><Stat label="We owe karigars" value={rs(-d.balance('staff'))} /></div>
-      <div className="card mb-6">
-        {d.db.employees.map(s => {
+      <Seg items={['People', 'All payments']} value={tab} onPick={setTab} />
+      {tab === 'All payments' ? <Entries search filter={e => e.kind === 'salary' || e.kind === 'advance'} /> : <>
+        <div className="mb-4 grid grid-cols-2 gap-3"><Stat label="Advances given" value={rs(d.balance('adv'))} /><Stat label="You owe karigars" value={rs(-d.balance('staff'))} /></div>
+        <List placeholder="Search staff" items={d.db.employees} date={() => today()} text={s => `${s.name} ${s.role}`} render={s => {
           const adv = d.staffAdvance(s.id), due = d.staffDue(s.id)
-          return <Row key={s.id} title={s.name} sub={`${s.role} · ${rs(s.rate)} ${s.type === 'monthly' ? 'a month' : 'a piece'}`} onClick={() => go('accounts/Staff/' + s.id)}
-            right={<div className="text-sm">{adv > 0 && <div>Advance <b>{rs(adv)}</b></div>}{due > 0 && <div>We owe <b className="text-red-600">{rs(due)}</b></div>}</div>} />
-        })}
-        <button className="btn2 mt-3 w-full" onClick={() => setForm(true)}>Add staff</button>
-      </div>
-      <h2 className="mb-2 font-bold">Salaries and advances</h2>
-      <Entries search filter={e => e.kind === 'salary' || e.kind === 'advance'} />
+          return <Row key={s.id} left={<Avatar name={s.name} />} title={s.name} sub={s.role} onClick={() => go('accounts/Staff/' + s.id)} right={<div className="text-sm">{due > 0 && <div>Owe <b>{rs(due)}</b></div>}{adv > 0 && <div className="text-slate-500">Advance {rs(adv)}</div>}</div>} />
+        }} />
+        <button className="btn2 mt-4 w-full" onClick={() => setForm(true)}><Plus size={18} /> Add staff</button>
+      </>}
       {form && <Form title="Add staff" onClose={() => setForm(false)} fields={staffFields()} save={v => d.insert('employees', v)} />}
     </>
   )
 }
 const monthName = (m: string) => new Date(m + '-01T12:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
 function StaffPage({ id }: { id: string }) {
-  const [form, setForm] = useState('')
+  const [form, setForm] = useState(''), [tab, setTab] = useState('Salary slips')
   const s = d.db.employees.find(x => x.id === id)
-  if (!s) return <Empty />
+  if (!s) return <Empty text="Not found" />
   const monthly = s.type === 'monthly', close = () => setForm(''), now = today().slice(0, 7)
   const before = addDays(now + '-01', -1).slice(0, 7)
   const period = monthly && !d.salaryDue(id, before).paid ? before : now // last month first, then this month
@@ -140,22 +118,20 @@ function StaffPage({ id }: { id: string }) {
   })
   return (
     <>
-      <Head title={s.name} back="accounts/Staff"><button className="btn2" onClick={() => setForm('edit')}>Edit</button></Head>
-      <p className="mb-4 text-slate-500">{s.role} · {s.phone} · {rs(s.rate)} {monthly ? 'a month' : 'a piece'}</p>
-      <div className="mb-4 grid grid-cols-2 gap-3"><Stat label="Advance taken" value={rs(d.staffAdvance(id))} /><Stat label={monthly ? `Salary, ${monthName(period)}` : 'Work to be paid'} value={pay.paid ? 'Paid' : rs(pay.gross)} sub={pay.gross > 0 && `After cutting advance: ${rs(pay.net)}`} /></div>
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3">
-        <button className="btn" disabled={pay.gross <= 0} onClick={() => setForm('pay')}>Pay salary</button><button className="btn2" onClick={() => setForm('adv')}>Give advance</button>
-        {!monthly && <button className="btn2" onClick={() => setForm('piece')}>Add piece work</button>}
-      </div>
-      <div className="card mb-6"><h2 className="font-bold">Salary slips</h2>
-        {slips.map(e => <Row key={e.id} title={rs(e.slip!.net)} sub={`${nice(e.date)} · ${monthName(e.slip!.period)} · Advance cut ${rs(e.slip!.deducted)}`} right={<button className="btn2 !px-3 !py-2" onClick={() => pdf(e)}><FileText size={18} /> PDF</button>} />)}
-        {!slips.length && <Empty />}
-      </div>
-      <h2 className="mb-2 font-bold">All records</h2>
-      <Entries search filter={e => e.employeeId === id} />
+      <Head title={s.name} hint={`${s.role} · ${rs(s.rate)} ${monthly ? 'a month' : 'a piece'}`} back="accounts/Staff"><button className="btn2" onClick={() => setForm('edit')}>Edit</button></Head>
+      <Hero label={pay.paid ? monthName(period) : monthly ? `To pay for ${monthName(period)}` : 'To pay for finished work'} value={pay.paid ? 'Paid' : rs(pay.net)}>
+        {!pay.paid && <><span>{monthly ? 'Salary' : 'Work'} <b className="num text-white">{rs(pay.gross)}</b></span><span>Advance cut <b className="num text-white">{rs(pay.deducted)}</b></span></>}
+        {pay.paid && <span>Advance taken <b className="num text-white">{rs(d.staffAdvance(id))}</b></span>}
+      </Hero>
+      <Actions items={[{ name: 'Pay salary', icon: Wallet, on: () => setForm('pay'), off: pay.gross <= 0 }, { name: 'Advance', icon: HandCoins, on: () => setForm('adv') }, ...(monthly ? [] : [{ name: 'Add work', icon: Scissors, on: () => setForm('piece') }])]} />
+      <Seg items={['Salary slips', 'All records']} value={tab} onPick={setTab} />
+      {tab === 'All records' ? <Entries search own filter={e => e.employeeId === id} /> : <div className="card py-2!">
+        {slips.map(e => <Row key={e.id} title={rs(e.slip!.net)} sub={`${monthName(e.slip!.period)} · paid ${nice(e.date)}${e.slip!.deducted ? ` · advance cut ${rs(e.slip!.deducted)}` : ''}`} right={<button className="chip" onClick={() => pdf(e)}><FileText size={16} /> PDF</button>} />)}
+        {!slips.length && <Empty text="No salary paid yet" />}
+      </div>}
       {form === 'edit' && <Form title="Edit staff" onClose={close} fields={staffFields(s)} save={v => d.update('employees', id, v)} />}
-      {form === 'adv' && <Form title="Give advance (peshgi)" onClose={close} fields={[F.amount(), F.money('Paid from'), F.date(), F.note()]} save={v => d.addAdvance(id, v.money, v.amount, { date: v.date, note: v.note })} />}
-      {form === 'piece' && <Form title="Add piece work" onClose={close} fields={[{ name: 'garment', label: 'Garment', type: 'select', options: F.garments().options }, { name: 'pieces', label: 'How many pieces', type: 'amount', value: 1 }, { name: 'rate', label: 'Rate per piece (Rs)', type: 'amount', value: s.rate }, F.date()]}
+      {form === 'adv' && <StaffAdvance id={id} onClose={close} />}
+      {form === 'piece' && <Form title="Add finished work" onClose={close} fields={[{ name: 'garment', label: 'What did they make?', type: 'chips', options: F.garments().options }, { name: 'pieces', label: 'How many?', type: 'amount', value: 1, half: true }, { name: 'rate', label: 'Rate for one', type: 'amount', value: s.rate, half: true }, F.date()]}
         save={v => d.addPiece(id, v.pieces * v.rate, { date: v.date, note: `${v.pieces} × ${v.garment}` })} />}
       {form === 'pay' && <Form title="Pay salary" button={`Pay ${rs(pay.net)}`} onClose={close} fields={[F.money('Paid from'), F.date()]} save={v => d.paySalary(id, period, v.money, { date: v.date })} />}
     </>
@@ -164,16 +140,15 @@ function StaffPage({ id }: { id: string }) {
 
 const supFields = (s?: Supplier): Field[] => [{ name: 'name', label: 'Name', value: s?.name }, { name: 'phone', label: 'Phone', type: 'tel', optional: true, value: s?.phone }, { name: 'notes', label: 'Sells what?', optional: true, value: s?.notes }]
 function Suppliers() {
-  const [form, setForm] = useState(false)
+  const [form, setForm] = useState(false), [tab, setTab] = useState('Suppliers')
   return (
     <>
-      <div className="mb-4"><Stat label="We owe suppliers" value={rs(sum(d.db.suppliers, s => d.supplierDue(s.id)))} /></div>
-      <div className="card mb-6">
-        {d.db.suppliers.map(s => <Row key={s.id} title={s.name} sub={`${s.notes} · ${s.phone}`} right={<><b className="text-red-600">{rs(d.supplierDue(s.id))}</b><div className="text-xs text-slate-400">we owe</div></>} onClick={() => go('accounts/Suppliers/' + s.id)} />)}
-        <button className="btn2 mt-3 w-full" onClick={() => setForm(true)}>Add supplier</button>
-      </div>
-      <h2 className="mb-2 font-bold">All records</h2>
-      <Entries search filter={e => !!e.supplierId} />
+      <Hero label="You owe suppliers" value={rs(sum(d.db.suppliers, s => d.supplierDue(s.id)))} />
+      <Seg items={['Suppliers', 'All records']} value={tab} onPick={setTab} />
+      {tab === 'All records' ? <Entries search filter={e => !!e.supplierId} /> : <>
+        <List placeholder="Search supplier" items={d.db.suppliers} date={() => today()} text={s => `${s.name} ${s.notes}`} render={s => <Row key={s.id} left={<Avatar name={s.name} />} title={s.name} sub={s.notes} right={<b>{rs(d.supplierDue(s.id))}</b>} onClick={() => go('accounts/Suppliers/' + s.id)} />} />
+        <button className="btn2 mt-4 w-full" onClick={() => setForm(true)}><Plus size={18} /> Add supplier</button>
+      </>}
       {form && <Form title="Add supplier" onClose={() => setForm(false)} fields={supFields()} save={v => d.insert('suppliers', v)} />}
     </>
   )
@@ -181,18 +156,17 @@ function Suppliers() {
 function SupplierPage({ id }: { id: string }) {
   const [form, setForm] = useState(''), close = () => setForm('')
   const s = d.db.suppliers.find(x => x.id === id)
-  if (!s) return <Empty />
+  if (!s) return <Empty text="Not found" />
   const due = d.supplierDue(id)
   return (
     <>
-      <Head title={s.name} back="accounts/Suppliers"><button className="btn2" onClick={() => setForm('edit')}>Edit</button></Head>
-      <p className="mb-4 text-slate-500">{s.notes} · {s.phone}</p>
-      <div className="mb-4"><Stat label="We owe" red={due > 0} value={rs(due)} /></div>
-      <div className="mb-6 grid grid-cols-2 gap-3"><button className="btn" disabled={due <= 0} onClick={() => setForm('pay')}>Pay supplier</button><button className="btn2" onClick={() => setForm('buy')}>Bought on credit</button></div>
-      <Entries search filter={e => e.supplierId === id} />
+      <Head title={s.name} hint={[s.notes, s.phone].filter(Boolean).join(' · ')} back="accounts/Suppliers"><button className="btn2" onClick={() => setForm('edit')}>Edit</button></Head>
+      <Hero label="You owe" value={rs(due)} />
+      <Actions items={[{ name: 'Pay', icon: Wallet, on: () => setForm('pay'), off: due <= 0 }, { name: 'Bought on credit', icon: ShoppingBag, on: () => setForm('buy') }]} />
+      <Entries search own filter={e => e.supplierId === id} />
       {form === 'edit' && <Form title="Edit supplier" onClose={close} fields={supFields(s)} save={v => d.update('suppliers', id, v)} />}
       {form === 'pay' && <Form title="Pay supplier" onClose={close} fields={[F.amount(due), F.money('Paid from'), F.date(), F.note()]} save={v => d.paySupplier(id, v.money, v.amount, { date: v.date, note: v.note })} />}
-      {form === 'buy' && <Form title="Bought on credit" onClose={close} fields={[F.amount(), F.date(), F.note()]} save={v => d.addPurchase(id, 'x-fabric', v.amount, { date: v.date, note: v.note })} />}
+      {form === 'buy' && <Form title="Bought on credit" onClose={close} fields={[F.amount(), { ...F.note(), label: 'What did you buy?', more: false }, F.date()]} save={v => d.addPurchase(id, 'x-fabric', v.amount, { date: v.date, note: v.note })} />}
     </>
   )
 }
@@ -201,30 +175,30 @@ function TakenHome() {
   const [form, setForm] = useState(false), m = today().slice(0, 7)
   return (
     <>
-      <div className="mb-4 grid grid-cols-2 gap-3"><Stat label="Taken this month" value={rs(d.balance('draw', e => e.date.startsWith(m)))} /><Stat label="Taken in total" value={rs(d.balance('draw'))} /></div>
-      <button className="btn mb-4 w-full" onClick={() => setForm(true)}>Take money home</button>
-      <Entries search filter={e => e.kind === 'draw'} />
+      <Hero label="Taken home this month" value={rs(d.balance('draw', e => e.date.startsWith(m)))}>In total {rs(d.balance('draw'))}</Hero>
+      <button className="btn mb-5 w-full" onClick={() => setForm(true)}>Take money home</button>
+      <Entries search own filter={e => e.kind === 'draw'} />
       {form && <Form title="Take money home" onClose={() => setForm(false)} fields={[F.amount(), F.money('Taken from'), F.date(), F.note()]} save={v => d.addWithdrawal(v.money, v.amount, { date: v.date, note: v.note })} />}
     </>
   )
 }
 
 function CashCheck() {
-  const [n, setN] = useState(''), [note, setNote] = useState('')
-  const system = d.balance('cash', e => e.date <= today()), counted = Number(n.replace(/,/g, '')), diff = counted - system
-  const ok = n.trim() !== '' && counted >= 0
+  const [form, setForm] = useState(false)
+  const system = d.balance('cash', e => e.date <= today())
   return (
     <>
-      <div className="card mb-6">
-        <h2 className="mb-3 font-bold">Count the cash in the drawer</h2>
-        <input aria-label="Counted cash" className="input mb-3 !text-2xl" inputMode="decimal" placeholder="How much is there?" value={n} onChange={e => setN(e.target.value)} />
-        <div className="mb-3 grid grid-cols-2 gap-3"><Stat label="App says" value={rs(system)} /><Stat label="Difference" red={ok && diff !== 0} value={!ok ? '-' : diff === 0 ? 'Match' : diff > 0 ? `${rs(diff)} extra` : `${rs(-diff)} short`} /></div>
-        <input aria-label="Note" className="input mb-3" placeholder="Note (optional)" value={note} onChange={e => setNote(e.target.value)} />
-        <button className="btn w-full" disabled={!ok} onClick={() => { if (attempt(() => d.insert('checks', { date: today(), counted, system, note, by: d.getUser() }))) { setN(''); setNote('') } }}>Save check</button>
-      </div>
-      <h2 className="mb-2 font-bold">Past checks</h2>
-      <List items={[...d.db.checks].reverse()} date={c => c.date} text={c => `${c.note} ${c.by} ${nice(c.date)}`} render={c =>
-        <Row key={c.id} title={nice(c.date)} sub={`Counted ${rs(c.counted)} · App ${rs(c.system)} · ${c.by}${c.note && ' · ' + c.note}`} right={c.counted === c.system ? <span className="font-semibold text-green-700">Match</span> : <Amount n={c.counted - c.system} />} />} />
+      <Hero label="The app says the drawer has" value={rs(system)}>Count the cash and compare</Hero>
+      <button className="btn mb-5 w-full" onClick={() => setForm(true)}>I counted the cash</button>
+      <List items={[...d.db.checks].reverse()} date={c => c.date} text={c => `${c.note} ${c.by} ${nice(c.date)}`} render={c => {
+        const diff = c.counted - c.system
+        return <Row key={c.id} title={nice(c.date)} sub={`Counted ${rs(c.counted)}${c.note && ' · ' + c.note}`} right={diff ? <><Amount n={diff} /><div className="text-xs text-slate-400">{diff < 0 ? 'short' : 'extra'}</div></> : <span className="font-semibold text-emerald-600">Match</span>} />
+      }} />
+      {form && <Form title="How much did you count?" onClose={() => setForm(false)} fields={[{ ...F.amount(undefined, 'Cash in the drawer'), zero: true }, F.note()]} save={v => {
+        d.insert('checks', { date: today(), counted: v.amount, system, note: v.note, by: d.getUser() })
+        const diff = v.amount - system
+        setTimeout(() => attempt(() => {}, diff === 0 ? 'Perfect, it matches' : `${rs(Math.abs(diff))} ${diff < 0 ? 'short' : 'extra'}`))
+      }} />}
     </>
   )
 }

@@ -9,12 +9,12 @@ Internal app for the shop: customers, orders, money, reports and an assistant. A
 Choose **Owner** or **Dad** to enter. There is no password in the prototype.
 
 ## 2-minute demo
-1. **Home:** cash, late orders in red, pending money.
-2. Tap **Late orders**, open one and change its stage.
-3. **Customers > Ali Khan:** measurements (see the older one) and his Rs 15,000 balance.
+1. **Home:** cash in the drawer, late orders in red, who owes you. The **+ Add** button does everything.
+2. Tap **Late orders**, open one and press the big **Move to ...** button.
+3. **Customers > Ali Khan > Measurements** (see the older one) and the Rs 15,000 he owes.
 4. **AI Assistant:** type `Ali ka balance 5000 kar do aur aaj lunch 1500`. It asks which Ali, shows a card, and saves only on **Confirm**.
 5. **Reports:** Profit & Loss, then **Download PDF**.
-6. **History:** every change, with who did it. **Reset demo** starts again with fresh data.
+6. Round button (top right) **> History of changes**: who did what. **Reset demo data** is at the bottom of that page.
 
 ## What is real and what is not yet
 | Works now | Comes in the full version |
@@ -34,6 +34,7 @@ Data is saved **only in the browser being used**. A phone and a laptop do not sh
 | `src/seed.ts` | Demo data |
 | `src/reports.ts` | Reports and PDF |
 | `src/ai.ts` | Prototype assistant (no API) |
-| `src/ui.tsx`, `src/pages/` | Screens |
+| `src/forms.tsx` | Every form and the Add menu |
+| `src/ui.tsx`, `src/pages/` | Design pieces and screens |
 
 The plan and database design for the full version are in [PLAN.md](PLAN.md).

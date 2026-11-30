@@ -1,41 +1,41 @@
 import { useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Banknote, Scissors } from 'lucide-react'
+import { AlertCircle, ArrowDownLeft, ArrowUpRight, Banknote, CalendarDays, PieChart, Scissors, Sparkles, Truck, Users } from 'lucide-react'
 import { addDays, nice, rs, sum, today, weekStart } from '../model'
 import * as d from '../db'
-import { Row, Stage, Stat, go } from '../ui'
-import { MoneyIn, MoneyOut } from './Accounts'
-import { OrderForm, ReceivePayment } from './Customers'
+import { Actions, Hero, Row, go } from '../ui'
+import { MoneyIn, MoneyOut, OrderForm, ReceivePayment } from '../forms'
 
 export default function Home(_: { path: string[] }) {
   const [form, setForm] = useState('')
-  const t = today(), w = weekStart(t), we = addDays(w, 6)
-  const todays = d.live().filter(e => e.date === t).map(e => d.flow(e, 'cash'))
-  const open = d.openOrders().sort((a, b) => a.delivery.localeCompare(b.delivery))
-  const due = open.filter(o => o.delivery >= w && o.delivery <= we), late = open.filter(o => o.delivery < t)
+  const t = today(), w = weekStart(t), we = addDays(w, 6), close = () => setForm('')
+  const flows = d.live().filter(e => e.date === t).map(e => d.flow(e, 'cash'))
+  const open = d.openOrders(), late = open.filter(o => o.delivery < t).length, due = open.filter(o => o.delivery >= w && o.delivery <= we).length
   const pending = d.db.customers.map(c => d.customerBalance(c.id)).filter(x => x > 0)
-  const close = () => setForm('')
-  const quick = [['in', 'Money In', ArrowDownLeft], ['out', 'Money Out', ArrowUpRight], ['pay', 'Customer Payment', Banknote], ['order', 'New Order', Scissors]] as const
+  const big = (x: React.ReactNode, red?: boolean) => <span className={`text-lg font-bold ${red ? 'text-red-600' : ''}`}>{x}</span>
+  const icon = (Icon: typeof Users, red?: boolean) => <span className={`icon ${red ? 'bg-red-50! text-red-600!' : ''}`}><Icon size={20} /></span>
   return (
     <>
-      <h1 className="mb-1 text-2xl font-bold">Assalam-o-Alaikum, {d.getUser()}</h1>
-      <p className="mb-4 text-slate-500">{nice(t)}</p>
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        {quick.map(([id, name, Icon]) => <button key={id} className={id === 'in' ? 'btn' : 'btn2'} onClick={() => setForm(id)}><Icon size={20} /> {name}</button>)}
+      <p className="text-slate-500">{nice(t)}</p>
+      <h1 className="mb-5 text-2xl font-bold md:text-3xl">Salam, {d.getUser()}</h1>
+      <Hero label="Cash in the drawer" value={rs(d.balance('cash'))} onClick={() => go('accounts/Cashbook')}>
+        <span className="flex items-center gap-2"><ArrowDownLeft size={18} className="text-emerald-400" /> In today <b className="num text-white">{rs(sum(flows, x => Math.max(x, 0)))}</b></span>
+        <span className="flex items-center gap-2"><ArrowUpRight size={18} className="text-fuchsia-300" /> Out today <b className="num text-white">{rs(sum(flows, x => Math.max(-x, 0)))}</b></span>
+      </Hero>
+      <Actions items={[
+        { name: 'Customer paid', icon: Banknote, on: () => setForm('pay') }, { name: 'New order', icon: Scissors, on: () => setForm('order') },
+        { name: 'Money out', icon: ArrowUpRight, on: () => setForm('out') }, { name: 'Money in', icon: ArrowDownLeft, on: () => setForm('in') },
+      ]} />
+      <div className="card mb-5 py-2!">
+        <Row left={icon(AlertCircle, late > 0)} title="Late orders" onClick={() => go('customers/orders/late')} right={big(late, late > 0)} />
+        <Row left={icon(CalendarDays)} title="To deliver this week" onClick={() => go('customers/orders/week')} right={big(due)} />
+        <Row left={icon(Users)} title="Customers owe you" onClick={() => go('customers/pending')} right={big(rs(sum(pending, x => x)))} />
+        <Row left={icon(Truck)} title="You owe suppliers" onClick={() => go('accounts/Suppliers')} right={big(rs(sum(d.db.suppliers, s => d.supplierDue(s.id))))} />
+        <Row left={icon(PieChart)} title="Spent this week" onClick={() => go('accounts/Spending')} right={big(rs(sum(d.spending(w, we), x => x.v)))} />
       </div>
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3">
-        <Stat label="Cash now" value={rs(d.balance('cash'))} onClick={() => go('accounts/Cashbook')}
-          sub={<>Today in {rs(sum(todays, x => Math.max(x, 0)))}<br />Today out {rs(sum(todays, x => Math.max(-x, 0)))}</>} />
-        <Stat label="Late orders" red={late.length > 0} value={late.length} sub={late.length ? 'Need attention' : 'All on time'} onClick={() => go('customers/orders/late')} />
-        <Stat label="Due this week" value={due.length} sub="Saturday to Friday" onClick={() => go('customers/orders/week')} />
-        <Stat label="Pending from customers" value={rs(sum(pending, x => x))} sub={`${pending.length} customers`} onClick={() => go('customers/pending')} />
-        <Stat label="We owe suppliers" value={rs(sum(d.db.suppliers, s => d.supplierDue(s.id)))} onClick={() => go('accounts/Suppliers')} />
-        <Stat label="Spent this week" value={rs(sum(d.spending(w, we), x => x.v))} sub="Saturday to Friday" onClick={() => go('accounts/Spending')} />
-      </div>
-      <div className="card">
-        <h2 className="mb-1 font-bold">Next deliveries</h2>
-        {open.slice(0, 8).map(o => <Row key={o.id} title={d.customerName(o.customerId)} onClick={() => go('customers/order/' + o.id)}
-          sub={<span className={o.delivery < t ? 'font-semibold text-red-600' : ''}>#{o.no} {o.garments.join(', ')} · {o.delivery < t ? 'Late, was due ' : ''}{nice(o.delivery)}</span>} right={<Stage s={o.stage} />} />)}
-      </div>
+      <button className="card flex w-full items-center gap-4 text-left transition hover:border-indigo-200" onClick={() => go('assistant')}>
+        <span className="grid size-11 place-items-center rounded-full bg-gradient-to-br from-brand to-glow text-white shadow-glow"><Sparkles size={20} /></span>
+        <span className="text-slate-500">Ask anything, or type “aaj lunch 1500”</span>
+      </button>
       {form === 'in' && <MoneyIn onClose={close} />}
       {form === 'out' && <MoneyOut onClose={close} />}
       {form === 'pay' && <ReceivePayment onClose={close} />}
